@@ -1,9 +1,8 @@
 import 'dart:ui' as ui show BlurStyle, MaskFilter;
 
 import 'package:flutter/material.dart';
+
 import 'dart:math' as math;
-
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DOT GRID PAINTER
@@ -59,7 +58,6 @@ class DotGridPainter extends CustomPainter {
       old.brightness != brightness;
 }
 
-
 class AmbientLightingPainter extends CustomPainter {
   const AmbientLightingPainter({
     required this.color,
@@ -75,9 +73,7 @@ class AmbientLightingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final primary = color.withValues(
-      alpha: intensity.clamp(0.0, 1.0),
-    );
+    final primary = color.withValues(alpha: intensity.clamp(0.0, 1.0));
 
     final secondary = (secondaryColor ?? color).withValues(
       alpha: (intensity * 0.65).clamp(0.0, 1.0),
@@ -89,12 +85,8 @@ class AmbientLightingPainter extends CustomPainter {
       final rect = Rect.fromCircle(center: center, radius: radius);
 
       final paint = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            glow,
-            glow.withValues(alpha: 0),
-          ],
-        ).createShader(rect);
+        ..shader = RadialGradient(colors: [glow, glow.withValues(alpha: 0)])
+            .createShader(rect);
 
       canvas.drawCircle(center, radius, paint);
     }
@@ -122,9 +114,6 @@ class AmbientLightingPainter extends CustomPainter {
       old.brightness != brightness;
 }
 
-
-
-
 class TopographicPainter extends CustomPainter {
   const TopographicPainter({
     required this.color,
@@ -143,17 +132,12 @@ class TopographicPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = color.withValues(
-        alpha: opacity.clamp(0.0, 1.0),
-      )
+      ..color = color.withValues(alpha: opacity.clamp(0.0, 1.0))
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
 
-    final center = Offset(
-      size.width * 0.78,
-      size.height * 0.35,
-    );
+    final center = Offset(size.width * 0.78, size.height * 0.35);
 
     final maxRadius = math.max(size.width, size.height) * 0.85;
 
@@ -167,7 +151,8 @@ class TopographicPainter extends CustomPainter {
       for (int j = 0; j <= steps; j++) {
         final angle = (j / steps) * math.pi * 2;
 
-        final variation = 1 +
+        final variation =
+            1 +
             0.12 * math.sin(angle * 3 + i * 0.35) +
             0.07 * math.cos(angle * 5 - i * 0.2);
 
@@ -197,7 +182,6 @@ class TopographicPainter extends CustomPainter {
       old.brightness != brightness;
 }
 
-
 class GeometricFormsPainter extends CustomPainter {
   const GeometricFormsPainter({
     required this.color,
@@ -213,9 +197,7 @@ class GeometricFormsPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final primary = color.withValues(
-      alpha: opacity.clamp(0.0, 1.0),
-    );
+    final primary = color.withValues(alpha: opacity.clamp(0.0, 1.0));
 
     final secondary = (secondaryColor ?? color).withValues(
       alpha: (opacity * 0.65).clamp(0.0, 1.0),
@@ -274,7 +256,6 @@ class GeometricFormsPainter extends CustomPainter {
       old.strokeWidth != strokeWidth;
 }
 
-
 class GrainTexturePainter extends CustomPainter {
   const GrainTexturePainter({
     required this.color,
@@ -298,9 +279,7 @@ class GrainTexturePainter extends CustomPainter {
 
     final paint = Paint()
       ..style = PaintingStyle.fill
-      ..color = color.withValues(
-        alpha: opacity.clamp(0.0, 1.0),
-      );
+      ..color = color.withValues(alpha: opacity.clamp(0.0, 1.0));
 
     final count = (size.width * size.height * density / 100000).round();
 
@@ -310,11 +289,7 @@ class GrainTexturePainter extends CustomPainter {
 
       final radius = random.nextDouble() * 0.8 + 0.2;
 
-      canvas.drawCircle(
-        Offset(x, y),
-        radius,
-        paint,
-      );
+      canvas.drawCircle(Offset(x, y), radius, paint);
     }
   }
 
@@ -326,8 +301,6 @@ class GrainTexturePainter extends CustomPainter {
       old.seed != seed ||
       old.brightness != brightness;
 }
-
-
 
 class BlurredFieldsPainter extends CustomPainter {
   const BlurredFieldsPainter({
@@ -365,13 +338,8 @@ class BlurredFieldsPainter extends CustomPainter {
       );
 
       final paint = Paint()
-        ..color = color.withValues(
-          alpha: opacity.clamp(0.0, 1.0),
-        )
-        ..maskFilter = ui.MaskFilter.blur(
-          ui.BlurStyle.normal,
-          blurSigma,
-        );
+        ..color = color.withValues(alpha: opacity.clamp(0.0, 1.0))
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, blurSigma);
 
       canvas.drawOval(rect, paint);
 
@@ -417,7 +385,6 @@ class BlurredFieldsPainter extends CustomPainter {
       old.blurSigma != blurSigma;
 }
 
-
 class ArchitecturalLinePainter extends CustomPainter {
   const ArchitecturalLinePainter({
     required this.color,
@@ -434,35 +401,23 @@ class ArchitecturalLinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = color.withValues(
-        alpha: opacity.clamp(0.0, 1.0),
-      )
+      ..color = color.withValues(alpha: opacity.clamp(0.0, 1.0))
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth;
 
     final accentPaint = Paint()
-      ..color = color.withValues(
-        alpha: (opacity * 1.8).clamp(0.0, 1.0),
-      )
+      ..color = color.withValues(alpha: (opacity * 1.8).clamp(0.0, 1.0))
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth;
 
     // Horizontal architectural guides.
     for (double y = spacing; y < size.height; y += spacing * 2) {
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        paint,
-      );
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
     }
 
     // Vertical architectural guides.
     for (double x = spacing; x < size.width; x += spacing * 2) {
-      canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
-        paint,
-      );
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
     }
 
     // Selective geometric connections.

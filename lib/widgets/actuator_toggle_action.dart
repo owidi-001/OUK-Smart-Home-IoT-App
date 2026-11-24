@@ -47,8 +47,8 @@ class ActuatorToggle extends StatelessWidget {
             AnimatedAlign(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeInOut,
-              // Note: In your image, "ON" is on the left and "OFF" is on the right.
-              alignment: value ? Alignment.centerLeft : Alignment.centerRight,
+              // Switch semantics: OFF on the left, ON slides to the right.
+              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeInOut,
@@ -60,25 +60,9 @@ class ActuatorToggle extends StatelessWidget {
                 ),
               ),
             ),
-            // Fixed ON / OFF labels sitting on top
+            // Fixed OFF / ON labels sitting on top
             Row(
               children: [
-                Expanded(
-                  child: Center(
-                    child: AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 220),
-                      style: TextStyle(
-                        color: value
-                            ? const Color(0xFFF3EFEA)
-                            : const Color(0xFF8E9196),
-                        fontSize: height * 0.28,
-                        fontWeight: FontWeight.w400,
-                        letterSpacing: 0.5,
-                      ),
-                      child: Text(onText),
-                    ),
-                  ),
-                ),
                 Expanded(
                   child: Center(
                     child: AnimatedDefaultTextStyle(
@@ -92,6 +76,22 @@ class ActuatorToggle extends StatelessWidget {
                         letterSpacing: 0.5,
                       ),
                       child: Text(offText),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Center(
+                    child: AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 220),
+                      style: TextStyle(
+                        color: value
+                            ? const Color(0xFFF3EFEA)
+                            : const Color(0xFF8E9196),
+                        fontSize: height * 0.28,
+                        fontWeight: FontWeight.w400,
+                        letterSpacing: 0.5,
+                      ),
+                      child: Text(onText),
                     ),
                   ),
                 ),

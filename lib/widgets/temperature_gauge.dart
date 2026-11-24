@@ -3,8 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 class IoTTemperatureGauge extends StatelessWidget {
-  final double temperature;
-  final double humidity;
+  /// Null when no valid reading is available (sensor fault / no data yet):
+  /// the needle is hidden instead of pointing at a misleading value.
+  final double? temperature;
+
+  /// Null when unavailable; rendered as "--%".
+  final double? humidity;
   final double size;
   final double minTemp;
   final double maxTemp;
@@ -20,7 +24,7 @@ class IoTTemperatureGauge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final clampedTemp = temperature.clamp(minTemp, maxTemp);
+    final clampedTemp = (temperature ?? minTemp).clamp(minTemp, maxTemp);
 
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: minTemp, end: clampedTemp),
@@ -33,6 +37,7 @@ class IoTTemperatureGauge extends StatelessWidget {
           child: CustomPaint(
             painter: _IoTGaugePainter(
               temperature: animatedTemp,
+              hasTemperature: temperature != null,
               humidity: humidity,
               minTemp: minTemp,
               maxTemp: maxTemp,
@@ -46,12 +51,14 @@ class IoTTemperatureGauge extends StatelessWidget {
 
 class _IoTGaugePainter extends CustomPainter {
   final double temperature;
-  final double humidity;
+  final bool hasTemperature;
+  final double? humidity;
   final double minTemp;
   final double maxTemp;
 
   _IoTGaugePainter({
     required this.temperature,
+    required this.hasTemperature,
     required this.humidity,
     required this.minTemp,
     required this.maxTemp,
@@ -70,7 +77,7 @@ class _IoTGaugePainter extends CustomPainter {
     _drawGradientArc(canvas, center, radius);
     _drawTicksAndLabels(canvas, center, radius);
     _drawHumidityReadout(canvas, center, radius);
-    _drawNeedle(canvas, center, radius);
+    if (hasTemperature) _drawNeedle(canvas, center, radius);
   }
 
   void _drawBezelAndDial(Canvas canvas, Offset center, double radius) {
@@ -248,7 +255,9 @@ class _IoTGaugePainter extends CustomPainter {
     canvas.drawRRect(rrect, borderPaint);
 
     // Humidity value text (e.g., "58%")
-    final humidityText = '${humidity.toStringAsFixed(0)}%';
+    final humidityText = humidity == null
+        ? '--%'
+        : '${humidity!.toStringAsFixed(0)}%';
     final valuePainter = TextPainter(
       text: TextSpan(
         text: humidityText,
@@ -314,7 +323,12 @@ class _IoTGaugePainter extends CustomPainter {
       ..close();
 
     // Subtle drop shadow under needle
-    canvas.drawShadow(needlePath, Colors.black.withOpacity(0.6), 4.0, true);
+    canvas.drawShadow(
+      needlePath,
+      Colors.black.withValues(alpha: 0.6),
+      4.0,
+      true,
+    );
 
     final needlePaint = Paint()
       ..color = const Color(0xFFF5F7FA)
@@ -334,6 +348,7 @@ class _IoTGaugePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _IoTGaugePainter oldDelegate) {
     return oldDelegate.temperature != temperature ||
+        oldDelegate.hasTemperature != hasTemperature ||
         oldDelegate.humidity != humidity ||
         oldDelegate.minTemp != minTemp ||
         oldDelegate.maxTemp != maxTemp;

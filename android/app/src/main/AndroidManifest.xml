@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Required in release builds for Firebase + MQTT (debug adds it implicitly). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="smart_home"
         android:name="${applicationName}"
