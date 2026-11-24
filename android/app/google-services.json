@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "81553472128",
+    "firebase_url": "https://ouk-smart-fan-default-rtdb.firebaseio.com",
+    "project_id": "ouk-smart-fan",
+    "storage_bucket": "ouk-smart-fan.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:81553472128:android:cf930a2f939a8588600465",
+        "android_client_info": {
+          "package_name": "com.example.smart_home"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC8nzrnFfEspPPAHQbvJQmBnnBffnW9s4o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
