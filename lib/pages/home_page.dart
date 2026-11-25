@@ -105,7 +105,7 @@ class HomePage extends StatelessWidget {
                       vertical: 12,
                     ),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         _StatusBanner(deviceId: deviceId),
                         _ActuatorCard(
