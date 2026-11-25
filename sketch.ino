@@ -794,8 +794,9 @@ void netTask(void*) {
       }
 
       if (fbStateDirty || now - lastFbState >= FB_HEARTBEAT_MS) {
+        Snapshot fs = readSnapshot();  // must outlive serializeJson: doc keeps a pointer to fs.status
         StaticJsonDocument<768> doc;
-        buildStateJson(readSnapshot(), doc);
+        buildStateJson(fs, doc);
         doc["serverTs"][".sv"] = "timestamp";
         if (lastAckJson.length()) {
           StaticJsonDocument<192> ack;
@@ -810,8 +811,9 @@ void netTask(void*) {
 
       if (fbTelemDirty && now - lastTelemAttempt >= 3000) {
         lastTelemAttempt = now;
+        Snapshot fs = readSnapshot();  // must outlive serializeJson: doc keeps a pointer to fs.status
         StaticJsonDocument<320> doc;
-        buildTelemetryJson(readSnapshot(), doc);
+        buildTelemetryJson(fs, doc);
         doc["serverTs"][".sv"] = "timestamp";
         String out; serializeJson(doc, out);
         if (fbRequest("PUT", "/telemetry", out, nullptr) == 200) fbTelemDirty = false;
