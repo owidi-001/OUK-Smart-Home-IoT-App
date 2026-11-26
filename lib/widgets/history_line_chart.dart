@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -41,9 +42,14 @@ class HistoryLineChart extends StatelessWidget {
   final bool showDate;
   final int decimals;
 
-  static const _bg = Color(0xFF15181E);
-  static const _border = Color(0xFF2A2F3A);
-  static const _label = Color(0xFF8C95A4);
+  // Light, frosted card so the page's contour background shows through
+  // (same treatment as the home page cards).
+  static const _bg = Color(0xB3FFFFFF); // white @ 70 %
+  static const _border = Color(0xFFE0E0E0); // grey.shade300
+  static const _label = Color(0xFF757575); // grey.shade600
+  static const _title = Color(0xDD000000); // black87
+  static const _gridH = Color(0xFFEEEEEE); // grey.shade200
+  static const _gridV = Color(0xFFF5F5F5); // grey.shade100
 
   double _x(DateTime t) => t.difference(from).inSeconds / 60.0;
 
@@ -71,7 +77,7 @@ class HistoryLineChart extends StatelessWidget {
     ];
     final latest = values.isEmpty ? null : samples.lastWhere((s) => !s.isGap);
 
-    return Container(
+    final card = Container(
       padding: const EdgeInsets.fromLTRB(12, 14, 18, 10),
       decoration: BoxDecoration(
         color: _bg,
@@ -90,7 +96,7 @@ class HistoryLineChart extends StatelessWidget {
                     title,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Color(0xFFF5F7FA),
+                      color: _title,
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
                     ),
@@ -117,9 +123,9 @@ class HistoryLineChart extends StatelessWidget {
                   horizontalInterval: yInterval,
                   verticalInterval: xInterval,
                   getDrawingHorizontalLine: (_) =>
-                      const FlLine(color: Color(0xFF232832), strokeWidth: 1),
+                      const FlLine(color: _gridH, strokeWidth: 1),
                   getDrawingVerticalLine: (_) =>
-                      const FlLine(color: Color(0xFF1E222B), strokeWidth: 1),
+                      const FlLine(color: _gridV, strokeWidth: 1),
                 ),
                 rangeAnnotations: band == null
                     ? const RangeAnnotations()
@@ -129,15 +135,15 @@ class HistoryLineChart extends StatelessWidget {
                             y1: band!.$1,
                             y2: band!.$2,
                             color: const Color(0xFF4CAF50)
-                                .withValues(alpha: 0.14),
+                                .withValues(alpha: 0.10),
                           ),
                         ],
                       ),
                 borderData: FlBorderData(
                   show: true,
                   border: const Border(
-                    left: BorderSide(color: Color(0xFF2E3440)),
-                    bottom: BorderSide(color: Color(0xFF2E3440)),
+                    left: BorderSide(color: _border),
+                    bottom: BorderSide(color: _border),
                   ),
                 ),
                 titlesData: FlTitlesData(
@@ -197,8 +203,8 @@ class HistoryLineChart extends StatelessWidget {
                 ),
                 lineTouchData: LineTouchData(
                   touchTooltipData: LineTouchTooltipData(
-                    getTooltipColor: (_) => const Color(0xFF222732),
-                    tooltipBorder: const BorderSide(color: Color(0xFF3A4150)),
+                    getTooltipColor: (_) => Colors.white,
+                    tooltipBorder: const BorderSide(color: _border),
                     fitInsideHorizontally: true,
                     getTooltipItems: (spots) => spots.map((spot) {
                       final dt = from.add(
@@ -207,7 +213,7 @@ class HistoryLineChart extends StatelessWidget {
                       return LineTooltipItem(
                         '${spot.y.toStringAsFixed(decimals)} $unit\n',
                         const TextStyle(
-                          color: Color(0xFFF5F7FA),
+                          color: _title,
                           fontWeight: FontWeight.w700,
                           fontSize: 12,
                         ),
@@ -215,7 +221,7 @@ class HistoryLineChart extends StatelessWidget {
                           TextSpan(
                             text: _formatTime(dt, forceDate: showDate),
                             style: const TextStyle(
-                              color: Color(0xFF9AA3B2),
+                              color: _label,
                               fontWeight: FontWeight.w400,
                               fontSize: 11,
                             ),
@@ -245,6 +251,14 @@ class HistoryLineChart extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: card,
       ),
     );
   }

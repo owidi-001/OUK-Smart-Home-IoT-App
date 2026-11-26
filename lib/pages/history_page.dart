@@ -4,23 +4,33 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../data/models/history_series.dart';
 import '../state/cubit/history_cubit.dart';
 import '../state/states/history_state.dart';
+import '../utils/painter_options.dart' show TopographicPainter;
 import '../widgets/history_line_chart.dart';
 
 /// Temperature + humidity history from Firebase `devices/{id}/history`.
 class HistoryPage extends StatelessWidget {
   const HistoryPage({super.key});
 
-  static const _bg = Color(0xFF0E1013);
+  static const _muted = Color(0xFF757575); // grey.shade600
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: _bg,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black87,
         surfaceTintColor: Colors.transparent,
-        title: const Text('History'),
+        centerTitle: false,
+        title: const Text(
+          'History',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+            color: Colors.black87,
+            letterSpacing: -0.5,
+          ),
+        ),
         actions: [
           BlocBuilder<HistoryCubit, HistoryState>(
             buildWhen: (a, b) => a.status != b.status,
@@ -34,39 +44,52 @@ class HistoryPage extends StatelessWidget {
           ),
         ],
       ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            children: [
-              const _RangeSelector(),
-              const SizedBox(height: 12),
-              Expanded(
-                child: BlocBuilder<HistoryCubit, HistoryState>(
-                  builder: (context, state) => switch (state.status) {
-                    HistoryStatus.loading => const Center(
-                      child: CircularProgressIndicator(color: Colors.white70),
-                    ),
-                    HistoryStatus.error => _Message(
-                      icon: Icons.cloud_off,
-                      text: state.error ?? 'Could not load history.',
-                      onRetry: () => context.read<HistoryCubit>().load(),
-                    ),
-                    HistoryStatus.empty => _Message(
-                      icon: Icons.insights_outlined,
-                      text:
-                          'No readings logged in the last ${state.range.label}.\n'
-                          'History is recorded once a minute while the device '
-                          'is running.',
-                      onRetry: () => context.read<HistoryCubit>().load(),
-                    ),
-                    HistoryStatus.loaded => _Charts(state: state),
-                  },
-                ),
+      // Same contour background as the home page.
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: TopographicPainter(
+                color: Theme.of(context).colorScheme.onSurface,
+                lineCount: 20,
               ),
-            ],
+            ),
           ),
-        ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                children: [
+                  const _RangeSelector(),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: BlocBuilder<HistoryCubit, HistoryState>(
+                      builder: (context, state) => switch (state.status) {
+                        HistoryStatus.loading => const Center(
+                          child: CircularProgressIndicator(),
+                        ),
+                        HistoryStatus.error => _Message(
+                          icon: Icons.cloud_off,
+                          text: state.error ?? 'Could not load history.',
+                          onRetry: () => context.read<HistoryCubit>().load(),
+                        ),
+                        HistoryStatus.empty => _Message(
+                          icon: Icons.insights_outlined,
+                          text:
+                              'No readings logged in the last ${state.range.label}.\n'
+                              'History is recorded once a minute while the device '
+                              'is running.',
+                          onRetry: () => context.read<HistoryCubit>().load(),
+                        ),
+                        HistoryStatus.loaded => _Charts(state: state),
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -89,13 +112,16 @@ class _RangeSelector extends StatelessWidget {
         style: ButtonStyle(
           foregroundColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected)
-                ? Colors.black87
-                : Colors.white70,
+                ? Colors.white
+                : Colors.black54,
           ),
           backgroundColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected)
                 ? const Color(0xFFD68D54)
-                : Colors.transparent,
+                : Colors.white.withValues(alpha: 0.6),
+          ),
+          side: WidgetStateProperty.all(
+            BorderSide(color: Colors.grey.shade300),
           ),
         ),
         onSelectionChanged: (s) => context.read<HistoryCubit>().load(s.first),
@@ -136,7 +162,7 @@ class _Charts extends StatelessWidget {
           samples: hum,
           from: from,
           to: to,
-          color: const Color(0xFF29B6F6),
+          color: const Color(0xFF0288D1),
           fixedMinY: 0,
           fixedMaxY: 100,
           showDate: showDate,
@@ -146,7 +172,7 @@ class _Charts extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8),
           child: Text(
             '${state.points.length} readings · gaps mean the device was offline',
-            style: const TextStyle(color: Color(0xFF8C95A4), fontSize: 11),
+            style: const TextStyle(color: HistoryPage._muted, fontSize: 11),
           ),
         );
         if (wide) {
@@ -190,12 +216,12 @@ class _Message extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: const Color(0xFF8C95A4), size: 40),
+          Icon(icon, color: HistoryPage._muted, size: 40),
           const SizedBox(height: 12),
           Text(
             text,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF8C95A4)),
+            style: const TextStyle(color: HistoryPage._muted),
           ),
           if (onRetry != null) ...[
             const SizedBox(height: 12),
