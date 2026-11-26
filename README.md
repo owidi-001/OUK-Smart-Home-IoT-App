@@ -63,6 +63,15 @@ The legacy plain-text topics `…/control/{MODE,HEATER,FAN_TOGGLE,FAN_SPEED}` an
   - The heater stays in each state for at least 10 s.
   - The fan and heater are never both ON.
 - **MANUAL**: AUTO decisions are suspended. The fan and heater can each be switched by the user, but they remain **mutually exclusive**, and the safety rules below still apply.
+  - **Advice:** the app and the Node-RED dashboard suggest a fix (with a one-tap button) when an actuator works against the device's `status`:
+
+    | Situation | Suggestion |
+    |---|---|
+    | Fan ON while COLD | Switch to heater: fan OFF, then heater ON once the device confirms the fan is off |
+    | Fan ON while NORMAL | Turn the fan off |
+    | Heater ON while HOT or NORMAL | Turn the heater off |
+
+    Advice is hidden while a command is pending, the device is offline, or the sensor has a fault. A dismissed suggestion stays hidden until the situation changes. The rules live in `lib/state/advice.dart` and in the `ADVICE` snippet in `node-red/build_flows.py`, and the two must be kept in sync.
 - **AUTO → MANUAL:** the outputs stay as they are, so manual control starts from the confirmed state.
 - **MANUAL → AUTO:** the controller re-evaluates immediately, and any queued manual commands are rejected with `MODE_AUTO`.
 - **Reboot:**

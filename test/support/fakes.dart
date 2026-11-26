@@ -63,6 +63,7 @@ DeviceState deviceState({
   int fanSpeed = 0,
   bool heaterOn = false,
   bool sensorOk = true,
+  String status = 'NORMAL',
 }) => DeviceState(
   bootId: bootId,
   seq: seq,
@@ -70,7 +71,7 @@ DeviceState deviceState({
   fan: ActuatorState(on: fanOn, speed: fanOn ? fanSpeed : 0),
   heater: ActuatorState(on: heaterOn),
   sensorOk: sensorOk,
-  status: 'NORMAL',
+  status: status,
 );
 
 /// History repository backed by a canned result (or error).

@@ -41,6 +41,19 @@
  *   still needs a thermal fuse / bimetal cutoff, correctly rated relays and
  *   an electrical interlock.
  *
+ * AUDIO CUES (passive buzzer on GPIO32, non-blocking, played with the LEDs)
+ *   NORMAL (green)        rising chime C6-E6-G6     "all good"
+ *   COLD   (blue)         two low beeps  A4 A4
+ *   HOT    (red)          two high beeps A6 A6
+ *   Heater ON / OFF       G5->C6 rising / C6->G5 falling  (low register)
+ *   Fan    ON / OFF       E6->A6 rising / A6->E6 falling  (high register)
+ *   Mode AUTO / MANUAL    one tick / two ticks
+ *   SENSOR_FAULT (blink)  three fast alarm beeps, repeated every 10 s
+ *   Safety cut-off        two-tone siren x2 (over-temp / interlock)
+ *   Boot                  short C6-G6 chirp
+ *   Grammar: rising = something switched ON, falling = OFF;
+ *   heater sounds low/warm, fan sounds high/airy.
+ *
  * SECURITY: broker.hivemq.com is public and the RTDB is accessed without
  * auth. Simulation only - see README "Production hardening".
  */
@@ -56,6 +69,7 @@
 #include <ArduinoJson.h>
 #include <time.h>
 #include <sys/time.h>
+#include "esp_sntp.h"       // sntp_set_sync_interval
 
 // ---------------------------------------------------------------- config
 const char* WIFI_SSID     = "Wokwi-GUEST";
@@ -95,6 +109,10 @@ const unsigned long SENSOR_INTERVAL     = 2000;
 const unsigned long BOOT_HOLD_MAX_MS    = 20000; // give up restoring mode
 
 // Network timing
+// Buzzer
+const bool BUZZER_ENABLED = true;                  // false = silent
+const unsigned long FAULT_BEEP_REPEAT_MS = 10000;  // fault alarm repeat
+
 const unsigned long FB_POLL_MS       = 2000;
 const unsigned long FB_HEARTBEAT_MS  = 15000;
 const unsigned long HISTORY_MS       = 60000;
@@ -113,8 +131,13 @@ const long long CMD_MAX_FUTURE_MS = 60000;
 #define G_LED 27
 #define B_LED 14
 #define HEATER_PIN 21
+#define BUZZER_PIN 32
 
 // ------------------------------------------------------------ shared types
+// (Types used in function signatures must be declared up here: the Arduino
+// builder inserts auto-generated prototypes before the first function.)
+struct Note { uint16_t freq; uint16_t ms; };          // buzzer; freq 0 = rest
+struct Pattern { const Note* notes; uint8_t len; };   // buzzer cue
 enum Target : uint8_t { TGT_MODE = 0, TGT_FAN = 1, TGT_HEATER = 2 };
 
 struct Command {
@@ -216,6 +239,97 @@ void setLED(bool r, bool g, bool b) {
   digitalWrite(B_LED, b ? HIGH : LOW);
 }
 
+// ------------------------------------------------------------- buzzer
+// Non-blocking pattern player (core 1 only): loop() must keep stepping the
+// fan, so notes are timed with millis() instead of delay().
+
+// Note frequencies (Hz)
+#define N_A4  440
+#define N_G5  784
+#define N_C6 1047
+#define N_E6 1319
+#define N_G6 1568
+#define N_A6 1760
+#define N_ALARM 2637   // E7: piercing, reserved for faults
+#define N_TICK  2093   // C7: short click
+
+const Note PAT_BOOT[]       = {{N_C6, 70}, {0, 40}, {N_G6, 110}};
+const Note PAT_NORMAL[]     = {{N_C6, 80}, {0, 20}, {N_E6, 80}, {0, 20}, {N_G6, 160}};
+const Note PAT_COLD[]       = {{N_A4, 120}, {0, 80}, {N_A4, 120}};
+const Note PAT_HOT[]        = {{N_A6, 120}, {0, 80}, {N_A6, 120}};
+const Note PAT_HEATER_ON[]  = {{N_G5, 110}, {0, 30}, {N_C6, 170}};
+const Note PAT_HEATER_OFF[] = {{N_C6, 110}, {0, 30}, {N_G5, 170}};
+const Note PAT_FAN_ON[]     = {{N_E6, 90}, {0, 30}, {N_A6, 140}};
+const Note PAT_FAN_OFF[]    = {{N_A6, 90}, {0, 30}, {N_E6, 140}};
+const Note PAT_MODE_AUTO[]  = {{N_TICK, 35}};
+const Note PAT_MODE_MAN[]   = {{N_TICK, 35}, {0, 70}, {N_TICK, 35}};
+const Note PAT_FAULT[]      = {{N_ALARM, 90}, {0, 70}, {N_ALARM, 90}, {0, 70}, {N_ALARM, 90}};
+const Note PAT_SAFETY[]     = {{N_A6, 220}, {N_E6, 220}, {N_A6, 220}, {N_E6, 220}};
+
+#define PAT(p) p, (uint8_t)(sizeof(p) / sizeof(p[0]))
+#define BUZZ_QUEUE_LEN 6
+#define CUE_GAP_MS 120   // silence between consecutive patterns
+
+Pattern buzzQueue[BUZZ_QUEUE_LEN];
+uint8_t buzzHead = 0, buzzCount = 0;
+const Note* buzzNotes = nullptr;   // pattern currently playing
+uint8_t buzzLen = 0, buzzIdx = 0;
+unsigned long buzzNoteEnd = 0;
+bool buzzInGap = false;
+unsigned long lastFaultBeepMs = 0;   // fault alarm repeat timer
+
+/** Queues a cue. [urgent] drops everything queued/playing and plays now. */
+void buzz(const Note* notes, uint8_t len, bool urgent = false) {
+  if (!BUZZER_ENABLED) return;
+  if (urgent) {
+    buzzCount = 0;
+    buzzNotes = nullptr;
+    buzzInGap = false;
+    noTone(BUZZER_PIN);
+  }
+  if (buzzCount == BUZZ_QUEUE_LEN) return;   // full: drop (never block)
+  buzzQueue[(buzzHead + buzzCount) % BUZZ_QUEUE_LEN] = {notes, len};
+  buzzCount++;
+}
+
+void startNote(const Note& n) {
+  if (n.freq) tone(BUZZER_PIN, n.freq);
+  else noTone(BUZZER_PIN);
+  buzzNoteEnd = millis() + n.ms;
+}
+
+/** Call every loop(): advances the current pattern without blocking. */
+void buzzerUpdate() {
+  if (!BUZZER_ENABLED) return;
+  if (buzzNotes || buzzInGap) {
+    if ((long)(millis() - buzzNoteEnd) < 0) return;   // note still sounding
+    if (buzzNotes && ++buzzIdx < buzzLen) return startNote(buzzNotes[buzzIdx]);
+    if (buzzNotes) {                                   // pattern done: short gap
+      buzzNotes = nullptr;
+      noTone(BUZZER_PIN);
+      buzzInGap = true;
+      buzzNoteEnd = millis() + CUE_GAP_MS;
+      return;
+    }
+    buzzInGap = false;
+  }
+  if (buzzCount == 0) return;
+  Pattern p = buzzQueue[buzzHead];
+  buzzHead = (buzzHead + 1) % BUZZ_QUEUE_LEN;
+  buzzCount--;
+  buzzNotes = p.notes;
+  buzzLen = p.len;
+  buzzIdx = 0;
+  startNote(buzzNotes[0]);
+}
+
+/** Cue for a temperature-status change (same moments the LED changes). */
+void statusCue(const char* s) {
+  if (strcmp(s, "NORMAL") == 0)    buzz(PAT(PAT_NORMAL));
+  else if (strcmp(s, "COLD") == 0) buzz(PAT(PAT_COLD));
+  else if (strcmp(s, "HOT") == 0)  buzz(PAT(PAT_HOT));
+}
+
 /** Returns true if the output actually changed. */
 bool applyHeater(bool on, const char* why) {
   if (heaterOn == on) return false;
@@ -223,12 +337,16 @@ bool applyHeater(bool on, const char* why) {
   heaterChangedMs = millis();
   digitalWrite(HEATER_PIN, on ? HIGH : LOW);
   Serial.printf("[ACT] Heater %s (%s)\n", on ? "ON" : "OFF", why);
+  if (on) buzz(PAT(PAT_HEATER_ON)); else buzz(PAT(PAT_HEATER_OFF));
   return true;
 }
 
 bool applyFan(bool on, int speed, const char* why) {
   int target = on ? constrain(speed, MIN_FAN_SPEED, MAX_FAN_SPEED) : 0;
   if (fanOn == on && fanSpeedSps == target) return false;
+  if (fanOn != on) {  // on/off only, not speed changes
+    if (on) buzz(PAT(PAT_FAN_ON)); else buzz(PAT(PAT_FAN_OFF));
+  }
   fanOn = on;
   fanSpeedSps = target;
   stepper.setSpeed(target);
@@ -281,7 +399,7 @@ void readSensor() {
       stateSeq++;
     }
     const char* s = classify(t);
-    if (s != sysStatus) { sysStatus = s; stateSeq++; changed = true; }
+    if (s != sysStatus) { sysStatus = s; stateSeq++; changed = true; statusCue(s); }
     if (changed) {
       lastPubTemp = t;
       lastPubHum = h;
@@ -303,11 +421,15 @@ void readSensor() {
     currentHumidity = NAN;
     sysStatus = "SENSOR_FAULT";
     Serial.println("[SAFETY] SENSOR_FAULT - heater locked out");
+    buzz(PAT(PAT_FAULT), true);
+    lastFaultBeepMs = millis();
     telemSeq++;
     stateSeq++;
     publishSnapshot(true);
   } else if (fault && strcmp(sysStatus, "SENSOR_FAULT") != 0) {
     sysStatus = "SENSOR_FAULT";   // never had a good reading since boot
+    buzz(PAT(PAT_FAULT), true);
+    lastFaultBeepMs = millis();
     telemSeq++;
     stateSeq++;
     publishSnapshot(true);
@@ -321,10 +443,14 @@ void enforceSafety() {
     changed |= applyHeater(false, "safety: sensor fault");
     if (!controlManual) changed |= applyFan(false, 0, "safety: sensor fault");
   } else if (currentTemp >= MAX_SAFE_TEMP) {
-    changed |= applyHeater(false, "safety: over-temperature");
+    if (applyHeater(false, "safety: over-temperature")) {
+      changed = true;
+      buzz(PAT(PAT_SAFETY), true);   // replaces the plain heater-off cue
+    }
   }
   if (heaterOn && fanOn) {  // must never happen; resolve towards cooling
     changed |= applyHeater(false, "safety: interlock");
+    buzz(PAT(PAT_SAFETY), true);
   }
   if (changed) bumpState();
 }
@@ -388,6 +514,7 @@ void handleCommand(const Command& c) {
     if (controlManual != c.manual) {
       controlManual = c.manual;
       Serial.printf("[MODE] -> %s\n", c.manual ? "MANUAL" : "AUTO");
+      if (c.manual) buzz(PAT(PAT_MODE_MAN)); else buzz(PAT(PAT_MODE_AUTO));
       // AUTO->MANUAL: outputs kept (manual starts from confirmed state).
       // MANUAL->AUTO: AUTO immediately re-evaluates from current outputs;
       // anything still queued is rejected below with MODE_AUTO.
@@ -505,6 +632,9 @@ void acceptJsonCommand(JsonObjectConst o, bool bootScan) {
   long long issuedAt = o["issuedAt"].as<long long>();
   long long now = epochMs();
   if (issuedAt < now - CMD_MAX_AGE_MS || issuedAt > now + CMD_MAX_FUTURE_MS) {
+    // delta > 0: command arrived late; delta < 0: device clock is behind.
+    Serial.printf("[CMD] %s clock skew: issuedAt=%lld now=%lld delta=%lld ms\n",
+                  id, issuedAt, now, now - issuedAt);
     return netReject(id, "STALE");
   }
 
@@ -605,7 +735,14 @@ void ensureWifi() {
 void ensureTime() {
   if (timeSynced) return;
   static bool started = false;
-  if (!started) { configTime(0, 0, "pool.ntp.org", "time.google.com"); started = true; }
+  if (!started) {
+    // Re-sync every 15 s (SNTP minimum) instead of the 1 h default: under
+    // Wokwi the clock advances in simulated time, which runs slower than
+    // real time, so it drifts behind and fresh commands fail the STALE check.
+    sntp_set_sync_interval(15000);
+    configTime(0, 0, "pool.ntp.org", "time.google.com");
+    started = true;
+  }
   if (time(nullptr) > 1700000000) {
     timeSynced = true;
     Serial.println("[NET] NTP time synced");
@@ -844,6 +981,8 @@ void setup() {
   setLED(false, false, false);
   pinMode(HEATER_PIN, OUTPUT);
   digitalWrite(HEATER_PIN, LOW);          // safe state: everything OFF
+  noTone(BUZZER_PIN);
+  buzz(PAT(PAT_BOOT));                    // played by loop() once running
   stepper.setMaxSpeed(MAX_FAN_SPEED);
   stepper.setSpeed(0);
 
@@ -901,9 +1040,14 @@ void loop() {
     if (!controlManual) autoControl();
   }
 
-  if (!sensorOk) {  // fault indication: blinking red
+  if (!sensorOk) {  // fault indication: blinking red + periodic alarm
     bool on = (millis() / 500) % 2;
     setLED(on, false, false);
+    if (millis() - lastFaultBeepMs >= FAULT_BEEP_REPEAT_MS) {
+      lastFaultBeepMs = millis();
+      buzz(PAT(PAT_FAULT));
+    }
   }
+  buzzerUpdate();
   stepper.runSpeed();
 }

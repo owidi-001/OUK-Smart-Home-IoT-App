@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../data/models/connection_status.dart';
 import '../data/models/device_command.dart';
 import '../data/models/system_mode.dart';
+import '../state/advice.dart';
 import '../state/cubit/smart_home_cubit.dart';
 import '../state/states/smart_home_state.dart';
 import '../utils/painter_options.dart' show TopographicPainter;
@@ -108,6 +109,7 @@ class HomePage extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         _StatusBanner(deviceId: deviceId),
+                        const _AdviceBanner(),
                         _ActuatorCard(
                           target: CommandTarget.fan,
                           onDisabledTap: () => _showAutoLockedNotice(context),
@@ -400,6 +402,77 @@ class _FanSpeed extends StatelessWidget {
         onDisabledTap: onDisabledTap,
         onCommit: context.read<SmartHomeCubit>().setFanSpeed,
       ),
+    );
+  }
+}
+
+/// Manual-mode advice (e.g. fan running while cold) with a one-tap fix.
+class _AdviceBanner extends StatelessWidget {
+  const _AdviceBanner();
+
+  static const _accent = Color(0xFF2563EB);
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocSelector<SmartHomeCubit, SmartHomeState, ManualAdvice?>(
+      selector: (s) => s.advice,
+      builder: (context, advice) {
+        if (advice == null) return const SizedBox.shrink();
+        final cubit = context.read<SmartHomeCubit>();
+        return Container(
+          key: const Key('adviceBanner'),
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFDBEAFE).withAlpha(120),
+            border: Border.all(color: _accent),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Icon(
+                      Icons.lightbulb_outline,
+                      size: 18,
+                      color: _accent,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      advice.message,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1E3A8A),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    onPressed: cubit.dismissAdvice,
+                    icon: const Icon(Icons.close, color: Color(0xFF1E3A8A)),
+                  ),
+                ],
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: cubit.applyAdvice,
+                  child: Text(advice.actionLabel),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

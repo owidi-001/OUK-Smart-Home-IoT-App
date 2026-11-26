@@ -139,4 +139,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('No readings logged'), findsOneWidget);
   });
+
+  testWidgets('advice banner offers a fix in MANUAL mode', (tester) async {
+    await pumpApp(tester);
+    repo.states.add(
+      deviceState(seq: 1, mode: SystemMode.manual, fanOn: true, fanSpeed: 300),
+    );
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.textContaining('fan can be turned off'), findsOneWidget);
+
+    await tester.tap(find.text('Turn fan off'));
+    await tester.pump();
+    expect(repo.sent.single.target, CommandTarget.fan);
+    expect(repo.sent.single.on, isFalse);
+  });
+
+  testWidgets('advice banner can be dismissed', (tester) async {
+    await pumpApp(tester);
+    repo.states.add(
+      deviceState(
+        seq: 1,
+        mode: SystemMode.manual,
+        heaterOn: true,
+        status: 'HOT',
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byKey(const Key('adviceBanner')), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    await tester.pump();
+    expect(find.byKey(const Key('adviceBanner')), findsNothing);
+  });
 }

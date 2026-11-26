@@ -10,6 +10,7 @@ import '../../data/models/device_state.dart';
 import '../../data/models/sensor_data.dart';
 import '../../data/models/system_mode.dart';
 import '../../data/repositories/smart_home_repository.dart';
+import '../advice.dart';
 import '../states/smart_home_state.dart';
 
 /// Coordinates user intents with the device's confirmed state.
@@ -49,6 +50,10 @@ class SmartHomeCubit extends Cubit<SmartHomeState> {
   int _noticeCounter = 0;
   int _lastFanSpeed = DeviceConfig.minFanSpeed;
   bool _started = false;
+
+  /// Set by [applyAdvice] for [AdviceKind.switchToHeater]: turn the heater on
+  /// once the device confirms the fan is off (the interlock forbids both).
+  bool _followUpHeaterOn = false;
 
   static const autoLockedMessage =
       'AUTO mode is active. Switch to MANUAL to use manual controls.';
@@ -145,6 +150,29 @@ class SmartHomeCubit extends Cubit<SmartHomeState> {
     );
   }
 
+  /// Performs the one-tap fix of the advice currently shown, if any.
+  Future<void> applyAdvice() async {
+    final advice = state.advice;
+    if (advice == null) return;
+    switch (advice.kind) {
+      case AdviceKind.fanOff:
+        return toggleFan(false);
+      case AdviceKind.heaterOff:
+        return toggleHeater(false);
+      case AdviceKind.switchToHeater:
+        await toggleFan(false);
+        // Only wait for confirmation if the fan-off command actually went out.
+        _followUpHeaterOn = state.isPending(CommandTarget.fan);
+    }
+  }
+
+  /// Hides the current advice until the situation changes.
+  void dismissAdvice() {
+    final advice = state.advice;
+    if (advice == null || isClosed) return;
+    emit(state.copyWith(dismissedAdvice: advice));
+  }
+
   // ------------------------------------------------------------ validation
 
   static const _ignored = '\u0000ignored';
@@ -216,6 +244,11 @@ class SmartHomeCubit extends Cubit<SmartHomeState> {
     final p = state.pending[target];
     if (p == null || p.command.id != id) return;
     _timeouts.remove(target)?.cancel();
+    // A failed fan-off (rejected / timed out / send error) cancels the
+    // follow-up heater-on.
+    if (notice != null && target == CommandTarget.fan) {
+      _followUpHeaterOn = false;
+    }
     final pending = Map.of(state.pending)..remove(target);
     emit(
       state.copyWith(
@@ -261,6 +294,15 @@ class SmartHomeCubit extends Cubit<SmartHomeState> {
     }
 
     if (s.fan.on && s.fan.speed > 0) _lastFanSpeed = s.fan.speed;
+    if (rebooted || s.mode != SystemMode.manual) _followUpHeaterOn = false;
+
+    // Drop a dismissal once the underlying advice changes (ignoring transient
+    // pending/offline states, which would otherwise re-show it immediately).
+    var dismissed = state.dismissedAdvice;
+    if (dismissed != null &&
+        manualAdviceFor(s, online: true, commandPending: false) != dismissed) {
+      dismissed = null;
+    }
 
     emit(
       SmartHomeState(
@@ -271,8 +313,19 @@ class SmartHomeCubit extends Cubit<SmartHomeState> {
         lastSyncAt: _clock(),
         notice: notice == null ? state.notice : _nextNotice(notice),
         loadTimedOut: false,
+        dismissedAdvice: dismissed,
       ),
     );
+    _maybeFollowUpHeater(s);
+  }
+
+  void _maybeFollowUpHeater(DeviceState s) {
+    if (!_followUpHeaterOn || state.isPending(CommandTarget.fan)) return;
+    _followUpHeaterOn = false;
+    // Still worth heating? (Conditions may have changed while waiting.)
+    if (!s.fan.on && s.sensorOk && s.status == 'COLD' && !s.heater.on) {
+      unawaited(toggleHeater(true));
+    }
   }
 
   static bool _reflects(DeviceState s, DeviceCommand c) => switch (c.target) {
@@ -303,6 +356,7 @@ class SmartHomeCubit extends Cubit<SmartHomeState> {
         device != null && ack.stateSeq != null && device.seq >= ack.stateSeq!;
     if (alreadyReflected) {
       _resolve(entry.key, ack.id);
+      _maybeFollowUpHeater(device);
     } else {
       final pending = Map.of(state.pending)
         ..[entry.key] = entry.value.acked(ack.stateSeq);

@@ -160,6 +160,8 @@ CSS = f"""
 .sh-pill--fan {{ color:#fff; background:{C_FAN}; }}
 .sh-pill--heater {{ color:#fff; background:{C_HEATER}; }}
 .sh-pending {{ color:{C_MANUAL}; font-size:12px; font-weight:600; }}
+.sh-advice {{ width:100%; padding:8px 4px 4px 10px; border:1px solid #2563EB; background:rgba(219,234,254,.45); border-radius:6px; }}
+.sh-advice__text {{ color:#1E3A8A; font-size:12px; font-weight:600; }}
 .sh-pending::before {{ content:""; display:inline-block; width:10px; height:10px; margin-right:6px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:sh-spin .9s linear infinite; vertical-align:-1px; }}
 @keyframes sh-spin {{ to {{ transform:rotate(360deg); }} }}
 .sh-dim {{ opacity:.45; }}
@@ -292,7 +294,25 @@ function describe(c) {
 }
 """
 
-validate_fn = fn("Validate & build command", T_CMD, 440, 140, DESCRIBE + """
+ADVICE = """
+// MANUAL-mode advice; mirrors lib/state/advice.dart in the Flutter app.
+// Uses the device's own status (COLD/NORMAL/HOT, with hysteresis).
+function adviceFor(s, avail, pending) {
+    if (!s || avail !== 'online' || Object.keys(pending || {}).length) return null;
+    if (s.mode !== 'MANUAL' || !s.sensorOk) return null;
+    if (s.fan.on && s.status === 'COLD') return { key: 'fan-cold', kind: 'switchToHeater', action: 'Switch to heater',
+        text: "It's cold and the fan is running. Turn the fan off and the heater on." };
+    if (s.fan.on && s.status === 'NORMAL') return { key: 'fan-normal', kind: 'fanOff', action: 'Turn fan off',
+        text: 'Temperature is normal. The fan can be turned off.' };
+    if (s.heater.on && s.status === 'HOT') return { key: 'heater-hot', kind: 'heaterOff', action: 'Turn heater off',
+        text: "It's hot and the heater is still on. Turn the heater off." };
+    if (s.heater.on && s.status === 'NORMAL') return { key: 'heater-normal', kind: 'heaterOff', action: 'Turn heater off',
+        text: 'Temperature is normal. The heater can be turned off.' };
+    return null;
+}
+"""
+
+validate_fn = fn("Validate & build command", T_CMD, 440, 140, DESCRIBE + ADVICE + """
 // Inputs: msg.topic = 'mode' | 'fan' | 'heater' | 'speed' from dashboard widgets.
 // Outputs: [1] MQTT command, [2] notification text, [3] render (force resync).
 const INTERLOCK = 'Fan and heater cannot run at the same time. Turn the other one off first.';
@@ -303,6 +323,22 @@ const reject = (text) => [null, { payload: text }, resync];
 
 if (!s) return reject('Device state not loaded yet.');
 if (global.get('shAvail') !== 'online') return reject('Device is offline or unreachable. Command not sent.');
+
+// Advice card: 'dismiss' hides the current advice; 'apply' turns into the
+// matching OFF command ('switchToHeater' then turns the heater on once the
+// device confirms the fan is off - see "Resolve pending from state").
+let followUp = false;
+if (msg.topic === 'advice') {
+    const a = adviceFor(s, global.get('shAvail'), pending);
+    if (msg.payload === 'dismiss') {
+        if (a) global.set('shAdviceDismissed', a.key);
+        return [null, null, { topic: 'render' }];
+    }
+    if (!a) return [null, null, resync];
+    followUp = a.kind === 'switchToHeater';
+    msg.topic = a.kind === 'heaterOff' ? 'heater' : 'fan';
+    msg.payload = false;
+}
 
 let cmd;
 if (msg.topic === 'mode') {
@@ -347,12 +383,13 @@ const now = Date.now();
 cmd = Object.assign({ id: `nr-${tag}-${n}-${now.toString(36)}` }, cmd, { issuedAt: now });
 pending[cmd.target] = { cmd, sentAt: now, ackedSeq: null };
 global.set('shPending', pending);
+if (followUp) global.set('shFollowUp', true);
 global.set('shLastResult', { text: `Sent: ${describe(cmd)}`, kind: 'pending', at: now });
 node.status({ fill: 'blue', shape: 'ring', text: `sent ${describe(cmd)}` });
 return [{ payload: cmd }, null, { topic: 'render' }];
 """, outputs=3, wires=[[nid("ESP32 command (cmd)")], [nid("notify (cmd)")], [nid("render (cmd)")]])
 
-resolve_fn = fn("Resolve pending from state", T_CMD, 440, 260, DESCRIBE + """
+resolve_fn = fn("Resolve pending from state", T_CMD, 440, 260, DESCRIBE + ADVICE + """
 const s = msg.payload, prev = msg.prev;
 let pending = global.get('shPending') || {};
 const notes = [];
@@ -377,8 +414,25 @@ if (s.mode === 'AUTO') {
 }
 if (s.fan.on && s.fan.speed > 0) global.set('shLastFanSpeed', s.fan.speed);
 global.set('shPending', pending);
-return [notes.length ? { payload: notes.join(' ') } : null, { topic: 'render' }];
-""", outputs=2, wires=[[nid("notify (cmd)")], [nid("render (cmd)")]])
+
+// "Switch to heater" follow-up: heater ON once the fan is confirmed off.
+let heaterOn = null;
+if ((prev && prev.bootId !== s.bootId) || s.mode !== 'MANUAL') global.set('shFollowUp', false);
+if (global.get('shFollowUp') && !pending.fan) {
+    global.set('shFollowUp', false);
+    if (!s.fan.on && !s.heater.on && s.sensorOk && s.status === 'COLD') heaterOn = { topic: 'heater', payload: true };
+}
+
+// Advice bookkeeping, ignoring transient pending/offline so it doesn't re-fire.
+const steady = adviceFor(s, 'online', {});
+const key = steady ? steady.key : null;
+if (global.get('shAdviceDismissed') && global.get('shAdviceDismissed') !== key) global.set('shAdviceDismissed', null);
+if (key !== (global.get('shAdviceToasted') || null)) {
+    global.set('shAdviceToasted', key);
+    if (steady && !heaterOn && global.get('shAdviceDismissed') !== key) notes.push(steady.text);
+}
+return [notes.length ? { payload: notes.join(' ') } : null, { topic: 'render' }, heaterOn];
+""", outputs=3, wires=[[nid("notify (cmd)")], [nid("render (cmd)")], [nid("Validate & build command")]])
 
 REASONS = """
 const REASONS = { MODE_AUTO: 'Device is in AUTO mode', INTERLOCK: 'Fan and heater cannot run at the same time',
@@ -396,6 +450,7 @@ if (a.status === 'rejected') {
     const why = REASONS[a.reason] || a.reason || 'Rejected by device';
     delete pending[t];
     global.set('shPending', pending);
+    if (t === 'fan') global.set('shFollowUp', false);
     global.set('shLastResult', { text: `Rejected: ${describe(p.cmd)} - ${why}`, kind: 'bad', at: Date.now() });
     return [{ payload: `Command rejected: ${why}.` }, { topic: 'render', force: true }];
 }
@@ -417,6 +472,7 @@ let expired = 0;
 for (const [t, p] of Object.entries(pending)) {
     if (now - p.sentAt > 8000) {
         delete pending[t]; expired++;
+        if (t === 'fan') global.set('shFollowUp', false);
         global.set('shLastResult', { text: `No confirmation: ${describe(p.cmd)}`, kind: 'bad', at: now });
     }
 }
@@ -450,7 +506,7 @@ cmd_nodes = [
 W_MODE, W_FAN, W_HEATER, W_SPEED = nid("w:mode"), nid("w:fan"), nid("w:heater"), nid("w:speed")
 W_TEMP, W_HUM = nid("w:temp"), nid("w:hum")
 
-render_controls = fn("Render controls & status", T_UI, 470, 160, """
+render_controls = fn("Render controls & status", T_UI, 470, 160, ADVICE + """
 // Rebuilds every control from CONFIRMED state (global context). Widgets only
 // receive a message when their content changed, unless msg.force (resync after
 // a rejection/timeout so a widget can never keep showing an unconfirmed value).
@@ -475,6 +531,8 @@ out[6] = s ? { payload: s.fan.on ? s.fan.speed : 0, enabled: ctl && !pend.fan } 
 out[7] = { payload: { avail, link, lastSync: global.get('shLastSync') || null,
                       lastResult: global.get('shLastResult') || null, bootId: s ? s.bootId : null,
                       sensorOk: s ? s.sensorOk : null } };
+const advice = adviceFor(s, avail, pend);
+out[8] = { payload: advice && advice.key !== global.get('shAdviceDismissed') ? advice : null };
 
 const last = context.get('last') || [];
 const sends = out.map((m, i) => {
@@ -486,8 +544,9 @@ const sends = out.map((m, i) => {
 });
 context.set('last', last);
 return sends;
-""", outputs=8, wires=[[W_MODE], [nid("Mode status")], [W_FAN], [nid("Fan status")],
-                       [W_HEATER], [nid("Heater status")], [W_SPEED], [nid("System status")]])
+""", outputs=9, wires=[[W_MODE], [nid("Mode status")], [W_FAN], [nid("Fan status")],
+                       [W_HEATER], [nid("Heater status")], [W_SPEED], [nid("System status")],
+                       [nid("Advice")]])
 
 render_readings = fn("Render readings", T_UI, 470, 420, """
 const t = global.get('shTelemetry');
@@ -661,6 +720,25 @@ export default {
 </script>
 """
 
+advice_html = """
+<template>
+  <div v-if="a" class="sh-advice">
+    <div class="sh-row">
+      <span class="sh-advice__text">{{ a.text }}</span>
+      <v-btn size="small" variant="text" icon="mdi-close" title="Dismiss" @click="send({ topic: 'advice', payload: 'dismiss' })"></v-btn>
+    </div>
+    <div class="sh-row" style="justify-content:flex-end">
+      <v-btn size="small" color="primary" variant="tonal" @click="send({ topic: 'advice', payload: 'apply' })">{{ a.action }}</v-btn>
+    </div>
+  </div>
+</template>
+<script>
+export default {
+  computed: { a () { return this.msg?.payload || null } }
+}
+</script>
+"""
+
 ui_nodes = [
     comment("Presentation only - all values come from confirmed device state", T_UI, 260, 60,
             "Switches are DECOUPLED: a click only sends a request; the switch "
@@ -699,6 +777,7 @@ ui_nodes = [
      "onicon": "", "oncolor": C_HEATER, "offvalue": "false", "offvalueType": "bool",
      "officon": "", "offcolor": "#9aa0a6", "x": 820, "y": 300, "wires": [[nid("ui requests out")]]},
     tmpl("Heater status", T_UI, GRP_CONTROLS, 5, 6, 1, device_status_html),
+    dict(tmpl("Advice", T_UI, GRP_CONTROLS, 6, 6, 1, advice_html), wires=[[nid("ui requests out")]]),
     # --- System status group
     tmpl("System status", T_UI, G_STATUS, 1, 6, 1, system_status_html),
     # --- Real-time readings group
@@ -733,7 +812,8 @@ ui_nodes = [
 ]
 # position templates
 for name, (x, y) in {"Mode status": (830, 100), "Fan status": (820, 180), "Heater status": (830, 340),
-                     "System status": (830, 380), "Reading status": (830, 480)}.items():
+                     "System status": (830, 380), "Reading status": (830, 480),
+                     "Advice": (820, 260)}.items():
     for n in ui_nodes:
         if n["id"] == nid(name):
             n["x"], n["y"] = x, y

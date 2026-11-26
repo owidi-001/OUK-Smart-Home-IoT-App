@@ -5,6 +5,7 @@ import '../../data/models/device_command.dart';
 import '../../data/models/device_state.dart';
 import '../../data/models/sensor_data.dart';
 import '../../data/models/system_mode.dart';
+import '../advice.dart';
 
 /// A command sent but not yet confirmed by the device.
 class PendingCommand extends Equatable {
@@ -47,6 +48,7 @@ class SmartHomeState extends Equatable {
     this.lastSyncAt,
     this.notice,
     this.loadTimedOut = false,
+    this.dismissedAdvice,
   });
 
   /// Last CONFIRMED device state (null until the first one arrives).
@@ -57,6 +59,9 @@ class SmartHomeState extends Equatable {
   final DateTime? lastSyncAt;
   final UiNotice? notice;
   final bool loadTimedOut;
+
+  /// Advice the user dismissed; hidden until the advice changes.
+  final ManualAdvice? dismissedAdvice;
 
   bool get isLoading => device == null && !loadTimedOut;
   bool get isOnline => connection.device == DeviceAvailability.online;
@@ -81,6 +86,19 @@ class SmartHomeState extends Equatable {
 
   bool canControl(CommandTarget t) => manualControlsEnabled && !isPending(t);
 
+  /// Current manual-mode advice, ignoring dismissal.
+  ManualAdvice? get rawAdvice => manualAdviceFor(
+    device,
+    online: isOnline,
+    commandPending: pending.isNotEmpty,
+  );
+
+  /// Advice to show (null when none or dismissed by the user).
+  ManualAdvice? get advice {
+    final a = rawAdvice;
+    return a == dismissedAdvice ? null : a;
+  }
+
   SmartHomeState copyWith({
     DeviceState? device,
     SensorData? sensor,
@@ -89,6 +107,8 @@ class SmartHomeState extends Equatable {
     DateTime? lastSyncAt,
     UiNotice? notice,
     bool? loadTimedOut,
+    ManualAdvice? dismissedAdvice,
+    bool clearDismissedAdvice = false,
   }) => SmartHomeState(
     device: device ?? this.device,
     sensor: sensor ?? this.sensor,
@@ -97,6 +117,9 @@ class SmartHomeState extends Equatable {
     lastSyncAt: lastSyncAt ?? this.lastSyncAt,
     notice: notice ?? this.notice,
     loadTimedOut: loadTimedOut ?? this.loadTimedOut,
+    dismissedAdvice: clearDismissedAdvice
+        ? null
+        : dismissedAdvice ?? this.dismissedAdvice,
   );
 
   @override
@@ -108,5 +131,6 @@ class SmartHomeState extends Equatable {
     lastSyncAt,
     notice,
     loadTimedOut,
+    dismissedAdvice,
   ];
 }
